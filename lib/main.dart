@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
+import 'history_screen.dart';
 import 'receive_screen.dart';
 import 'send_screen.dart';
 
@@ -44,10 +45,7 @@ class _HomeShellState extends State<HomeShell> {
   static const _screens = <Widget>[
     ReceiveScreen(),
     SendScreen(),
-    Center(
-      child: Text('History',
-          style: TextStyle(color: AppColors.textSecondary)),
-    ),
+    HistoryScreen(),
     Center(
       child: Text('Settings',
           style: TextStyle(color: AppColors.textSecondary)),
