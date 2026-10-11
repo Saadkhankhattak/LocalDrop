@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
 
-enum SendItemKind { file, photo }
+enum SendItemKind { file, photo, video }
 
 class SendItem {
   final String name;
@@ -19,26 +19,39 @@ class SendScreen extends StatefulWidget {
 }
 
 class _SendScreenState extends State<SendScreen> {
-  // Mock data matching the design. Replace with real picker results.
+  // Mock data. Replace with real picker results.
   final List<SendItem> _items = [
     const SendItem('report.pdf', 2.1, SendItemKind.file),
     const SendItem('IMG_2041.jpg', 4.6, SendItemKind.photo),
     const SendItem('IMG_2042.jpg', 7.5, SendItemKind.photo),
+    const SendItem('VID_0128.mp4', 48.3, SendItemKind.video),
+    const SendItem('IMG_2043.jpg', 3.9, SendItemKind.photo),
+    const SendItem('notes.docx', 0.4, SendItemKind.file),
+    const SendItem('VID_0131.mp4', 112.6, SendItemKind.video),
+    const SendItem('IMG_2050.png', 5.2, SendItemKind.photo),
+    const SendItem('budget.xlsx', 1.3, SendItemKind.file),
+    const SendItem('IMG_2055.jpg', 6.8, SendItemKind.photo),
+    const SendItem('VID_0140.mp4', 76.4, SendItemKind.video),
+    const SendItem('IMG_2061.jpg', 4.1, SendItemKind.photo),
   ];
 
   double get _totalMb => _items.fold(0.0, (sum, i) => sum + i.sizeMb);
 
-  void _remove(int index) => setState(() => _items.removeAt(index));
+  void _remove(SendItem item) => setState(() => _items.remove(item));
 
   @override
   Widget build(BuildContext context) {
     final count = _items.length;
-    return CustomScrollView(
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
-          sliver: SliverList(
-            delegate: SliverChildListDelegate([
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Fixed header: stays in place while the list below scrolls.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               const Text(
                 'Send',
                 style: TextStyle(
@@ -113,14 +126,34 @@ class _SendScreenState extends State<SendScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-              for (var i = 0; i < _items.length; i++) ...[
-                _SelectedItemCard(
-                  item: _items[i],
-                  onRemove: () => _remove(i),
-                ),
-                if (i != _items.length - 1) const SizedBox(height: 16),
-              ],
-            ]),
+            ],
+          ),
+        ),
+
+        // Scrollable list of selected items.
+        Expanded(
+          child: _items.isEmpty
+              ? const Center(
+            child: Text(
+              'Nothing selected yet',
+              style: TextStyle(
+                fontSize: 17,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          )
+              : ListView.separated(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            itemCount: _items.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 16),
+            itemBuilder: (context, index) {
+              final item = _items[index];
+              return _SelectedItemCard(
+                key: ObjectKey(item),
+                item: item,
+                onRemove: () => _remove(item),
+              );
+            },
           ),
         ),
       ],
@@ -178,14 +211,25 @@ class _SelectedItemCard extends StatelessWidget {
   final SendItem item;
   final VoidCallback onRemove;
 
-  const _SelectedItemCard({required this.item, required this.onRemove});
+  const _SelectedItemCard({
+    super.key,
+    required this.item,
+    required this.onRemove,
+  });
+
+  IconData get _icon {
+    switch (item.kind) {
+      case SendItemKind.photo:
+        return Icons.photo_size_select_actual_outlined;
+      case SendItemKind.video:
+        return Icons.videocam_outlined;
+      case SendItemKind.file:
+        return Icons.table_rows_outlined;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final icon = item.kind == SendItemKind.photo
-        ? Icons.photo_size_select_actual_outlined
-        : Icons.table_rows_outlined;
-
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 16, 12, 16),
       decoration: BoxDecoration(
@@ -202,7 +246,7 @@ class _SelectedItemCard extends StatelessWidget {
               color: AppColors.ringInner,
               borderRadius: BorderRadius.circular(16),
             ),
-            child: Icon(icon, color: AppColors.accent, size: 26),
+            child: Icon(_icon, color: AppColors.accent, size: 26),
           ),
           const SizedBox(width: 20),
           Expanded(
