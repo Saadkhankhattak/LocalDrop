@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
+import 'app_state.dart';
 
 enum SendItemKind { file, photo, video }
 
@@ -41,6 +42,13 @@ class _SendScreenState extends State<SendScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: appState,
+      builder: (context, _) => _buildBody(),
+    );
+  }
+
+  Widget _buildBody() {
     final count = _items.length;
 
     return Column(
@@ -52,7 +60,7 @@ class _SendScreenState extends State<SendScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Send',
                 style: TextStyle(
                   fontSize: 32,
@@ -61,7 +69,7 @@ class _SendScreenState extends State<SendScreen> {
                 ),
               ),
               const SizedBox(height: 20),
-              const Text(
+              Text(
                 'Choose what to send',
                 style: TextStyle(
                   fontSize: 18,
@@ -120,7 +128,7 @@ class _SendScreenState extends State<SendScreen> {
               Text(
                 'Selected · $count ${count == 1 ? 'item' : 'items'} · '
                     '${_totalMb.toStringAsFixed(1)} MB',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 18,
                   color: AppColors.textSecondary,
                 ),
@@ -133,7 +141,7 @@ class _SendScreenState extends State<SendScreen> {
         // Scrollable list of selected items.
         Expanded(
           child: _items.isEmpty
-              ? const Center(
+              ? Center(
             child: Text(
               'Nothing selected yet',
               style: TextStyle(
@@ -193,7 +201,7 @@ class _SourceTile extends StatelessWidget {
               const SizedBox(height: 12),
               Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 19,
                   fontWeight: FontWeight.w600,
                   color: AppColors.textPrimary,
@@ -257,7 +265,7 @@ class _SelectedItemCard extends StatelessWidget {
                   item.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 21,
                     fontWeight: FontWeight.w700,
                     color: AppColors.textPrimary,
@@ -266,7 +274,7 @@ class _SelectedItemCard extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   '${item.sizeMb.toStringAsFixed(1)} MB',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 17,
                     color: AppColors.textSecondary,
                   ),
@@ -276,8 +284,7 @@ class _SelectedItemCard extends StatelessWidget {
           ),
           IconButton(
             onPressed: onRemove,
-            icon: const Icon(Icons.close_rounded,
-                color: AppColors.textSecondary),
+            icon: Icon(Icons.close_rounded, color: AppColors.textSecondary),
           ),
         ],
       ),

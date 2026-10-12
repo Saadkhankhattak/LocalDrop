@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
+import 'app_state.dart';
 
 enum TransferDirection { sent, received }
 
@@ -51,46 +52,51 @@ class HistoryScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Padding(
-          padding: EdgeInsets.fromLTRB(20, 24, 20, 20),
-          child: Text(
-            'History',
-            style: TextStyle(
-              fontSize: 32,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
-            ),
-          ),
-        ),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-            children: [
-              for (final section in _sections) ...[
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: Text(
-                    section.label,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
+    return ListenableBuilder(
+      listenable: appState,
+      builder: (context, _) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+              child: Text(
+                'History',
+                style: TextStyle(
+                  fontSize: 32,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
                 ),
-                for (final entry in section.entries)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: _HistoryCard(entry: entry),
-                  ),
-                const SizedBox(height: 4),
-              ],
-            ],
-          ),
-        ),
-      ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                children: [
+                  for (final section in _sections) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Text(
+                        section.label,
+                        style: TextStyle(
+                          fontSize: 18,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                    for (final entry in section.entries)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: _HistoryCard(entry: entry),
+                      ),
+                    const SizedBox(height: 4),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -134,7 +140,7 @@ class _HistoryCard extends StatelessWidget {
               children: [
                 Text(
                   entry.title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 22,
                     height: 1.25,
                     fontWeight: FontWeight.w700,
@@ -144,7 +150,7 @@ class _HistoryCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   entry.details,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 17,
                     color: AppColors.textSecondary,
                   ),
@@ -173,15 +179,15 @@ class _StatusPill extends StatelessWidget {
     switch (status) {
       case TransferStatus.sent:
         label = 'Sent';
-        background = const Color(0xFF1F3B35);
+        background = AppColors.pill;
         foreground = AppColors.accent;
       case TransferStatus.saved:
         label = 'Saved';
-        background = const Color(0xFF1F3B35);
+        background = AppColors.pill;
         foreground = AppColors.accent;
       case TransferStatus.open:
         label = 'Open';
-        background = const Color(0xFF263230);
+        background = AppColors.pillMuted;
         foreground = AppColors.textSecondary;
     }
 

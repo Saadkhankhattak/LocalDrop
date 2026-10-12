@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
+import 'app_state.dart';
 
 class ReceiveScreen extends StatefulWidget {
   const ReceiveScreen({super.key});
@@ -16,7 +17,6 @@ class _ReceiveScreenState extends State<ReceiveScreen>
     duration: const Duration(seconds: 3),
   )..repeat(reverse: true);
 
-  final String _deviceName = 'Swift Mango';
   final String _ip = '192.168.1.24';
 
   @override
@@ -27,48 +27,57 @@ class _ReceiveScreenState extends State<ReceiveScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const SizedBox(height: 24),
-          const Text(
-            'Receive',
-            style: TextStyle(
-              fontSize: 32,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
-            ),
-          ),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Flexible(child: _RadarCircle(animation: _pulse)),
-                const SizedBox(height: 16),
-                Text(
-                  _deviceName,
-                  style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                  ),
+    // Rebuilds when the device name or theme changes in Settings.
+    return ListenableBuilder(
+      listenable: appState,
+      builder: (context, _) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 24),
+              Text(
+                'Receive',
+                style: TextStyle(
+                  fontSize: 32,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  'Visible on $_ip',
-                  style: const TextStyle(
-                    fontSize: 17,
-                    color: AppColors.textSecondary,
-                  ),
+              ),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(child: _RadarCircle(animation: _pulse)),
+                    const SizedBox(height: 16),
+                    Text(
+                      appState.deviceName,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Visible on $_ip',
+                      style: TextStyle(
+                        fontSize: 17,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 24),
+            ],
           ),
-          const SizedBox(height: 24),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -97,10 +106,12 @@ class _RadarCircle extends StatelessWidget {
                     _circle(size * (0.96 + 0.04 * t), AppColors.ringOuter),
                     _circle(size * (0.76 + 0.02 * t), AppColors.ringMid),
                     _circle(size * 0.58, AppColors.ringInner),
-                    const SizedBox(
+                    SizedBox(
                       width: 48,
                       height: 60,
-                      child: CustomPaint(painter: _ArrowPainter()),
+                      child: CustomPaint(
+                        painter: _ArrowPainter(color: AppColors.accent),
+                      ),
                     ),
                   ],
                 ),
@@ -121,7 +132,8 @@ class _RadarCircle extends StatelessWidget {
 
 /// Outlined block arrow pointing down.
 class _ArrowPainter extends CustomPainter {
-  const _ArrowPainter();
+  final Color color;
+  const _ArrowPainter({required this.color});
 
   @override
   void paint(Canvas canvas, Size s) {
@@ -139,7 +151,7 @@ class _ArrowPainter extends CustomPainter {
     canvas.drawPath(
       path,
       Paint()
-        ..color = AppColors.accent
+        ..color = color
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2.5
         ..strokeJoin = StrokeJoin.miter,
@@ -147,5 +159,5 @@ class _ArrowPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter old) => false;
+  bool shouldRepaint(covariant _ArrowPainter old) => old.color != color;
 }
