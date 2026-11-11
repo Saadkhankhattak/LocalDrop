@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
 import 'app_state.dart';
+import 'incoming_transfer_sheet.dart';
 
 class ReceiveScreen extends StatefulWidget {
   const ReceiveScreen({super.key});
@@ -18,11 +19,50 @@ class _ReceiveScreenState extends State<ReceiveScreen>
   )..repeat(reverse: true);
 
   final String _ip = '192.168.1.24';
+  bool _sheetOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    appState.addListener(_showPendingTransfer);
+  }
 
   @override
   void dispose() {
+    appState.removeListener(_showPendingTransfer);
     _pulse.dispose();
     super.dispose();
+  }
+
+  /// Opens the accept/decline sheet when a transfer request arrives.
+  Future<void> _showPendingTransfer() async {
+    final transfer = appState.pendingTransfer;
+    if (transfer == null || _sheetOpen || !mounted) return;
+    _sheetOpen = true;
+
+    final accepted = await showIncomingTransferSheet(context, transfer);
+    _sheetOpen = false;
+    appState.clearPendingTransfer();
+    if (!mounted) return;
+
+    final n = transfer.files.length;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.card,
+          content: Text(
+            accepted
+                ? 'Receiving $n ${n == 1 ? 'file' : 'files'} '
+                '(${transfer.totalMb.toStringAsFixed(1)} MB) '
+                'from ${transfer.senderName}…'
+                : 'Declined files from ${transfer.senderName}',
+            style: TextStyle(color: AppColors.textPrimary),
+          ),
+        ),
+      );
+    // TODO: tell the sender we accepted/declined and start the real download.
   }
 
   @override
@@ -49,7 +89,14 @@ class _ReceiveScreenState extends State<ReceiveScreen>
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Flexible(child: _RadarCircle(animation: _pulse)),
+                    // Tap the radar to preview an incoming request (no backend yet).
+                    Flexible(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: appState.simulateIncomingTransfer,
+                        child: _RadarCircle(animation: _pulse),
+                      ),
+                    ),
                     const SizedBox(height: 16),
                     Text(
                       appState.deviceName,
