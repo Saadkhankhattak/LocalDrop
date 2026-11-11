@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
 import 'app_state.dart';
+import 'nearby_devices_screen.dart';
 
 enum SendItemKind { file, photo, video }
 
@@ -36,15 +37,34 @@ class _SendScreenState extends State<SendScreen> {
     const SendItem('IMG_2061.jpg', 4.1, SendItemKind.photo),
   ];
 
+  // When true, the Nearby devices page replaces the item picker. It lives in
+  // this tab, so the bottom bar stays visible.
+  bool _showDevices = false;
+
   double get _totalMb => _items.fold(0.0, (sum, i) => sum + i.sizeMb);
 
   void _remove(SendItem item) => setState(() => _items.remove(item));
+
+  void _setShowDevices(bool value) => setState(() => _showDevices = value);
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: appState,
-      builder: (context, _) => _buildBody(),
+      builder: (context, _) => PopScope(
+        // System back goes from Nearby devices back to the item list.
+        canPop: !_showDevices,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _setShowDevices(false);
+        },
+        child: _showDevices
+            ? NearbyDevicesScreen(
+          itemCount: _items.length,
+          totalMb: _totalMb,
+          onBack: () => _setShowDevices(false),
+        )
+            : _buildBody(),
+      ),
     );
   }
 
@@ -164,7 +184,51 @@ class _SendScreenState extends State<SendScreen> {
             },
           ),
         ),
+
+        // Continue to the device list once something is selected.
+        if (_items.isNotEmpty)
+          _ChooseDeviceBar(
+            count: count,
+            onPressed: () => _setShowDevices(true),
+          ),
       ],
+    );
+  }
+}
+
+class _ChooseDeviceBar extends StatelessWidget {
+  final int count;
+  final VoidCallback onPressed;
+
+  const _ChooseDeviceBar({required this.count, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    // Dark text on the light accents, white on Daylight's deeper green.
+    final textColor = appState.palette.isDark ? AppColors.bg : Colors.white;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+      child: Material(
+        color: AppColors.accent,
+        borderRadius: BorderRadius.circular(24),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(24),
+          onTap: onPressed,
+          child: Container(
+            height: 68,
+            alignment: Alignment.center,
+            child: Text(
+              'Choose device · $count ${count == 1 ? 'item' : 'items'}',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: textColor,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
