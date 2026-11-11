@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'app_colors.dart';
 import 'app_state.dart';
 import 'nearby_devices_screen.dart';
+import 'sending_screen.dart';
+import 'transfer_complete_screen.dart';
 
 enum SendItemKind { file, photo, video }
 
@@ -11,6 +13,20 @@ class SendItem {
   final double sizeMb;
   final SendItemKind kind;
   const SendItem(this.name, this.sizeMb, this.kind);
+}
+
+/// Summary kept for the Transfer complete page after the items are cleared.
+class _CompletedTransfer {
+  final String deviceName;
+  final int fileCount;
+  final double totalMb;
+  final int seconds;
+  const _CompletedTransfer({
+    required this.deviceName,
+    required this.fileCount,
+    required this.totalMb,
+    required this.seconds,
+  });
 }
 
 class SendScreen extends StatefulWidget {
@@ -41,11 +57,47 @@ class _SendScreenState extends State<SendScreen> {
   // this tab, so the bottom bar stays visible.
   bool _showDevices = false;
 
+  // When set, the Sending page replaces everything else.
+  NearbyDevice? _sendingTo;
+
+  // When set, the Transfer complete page replaces everything else.
+  _CompletedTransfer? _completed;
+
   double get _totalMb => _items.fold(0.0, (sum, i) => sum + i.sizeMb);
 
   void _remove(SendItem item) => setState(() => _items.remove(item));
 
   void _setShowDevices(bool value) => setState(() => _showDevices = value);
+
+  void _startSending(NearbyDevice device) {
+    // TODO: start the real transfer to device.ip.
+    setState(() => _sendingTo = device);
+  }
+
+  // Cancelled: go back to the item list, keeping the selection.
+  void _cancelSending() => setState(() {
+    _sendingTo = null;
+    _showDevices = false;
+  });
+
+  // All files sent: show the Transfer complete page.
+  void _completeSending(int seconds) => setState(() {
+    _completed = _CompletedTransfer(
+      deviceName: _sendingTo!.name,
+      fileCount: _items.length,
+      totalMb: _totalMb,
+      seconds: seconds,
+    );
+    _sendingTo = null;
+  });
+
+  // Leave the Transfer complete page: clear what was sent and start fresh.
+  void _resetAfterTransfer() => setState(() {
+    _completed = null;
+    _sendingTo = null;
+    _showDevices = false;
+    _items.clear();
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -55,13 +107,33 @@ class _SendScreenState extends State<SendScreen> {
         // System back goes from Nearby devices back to the item list.
         canPop: !_showDevices,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) _setShowDevices(false);
+          // While sending / on the complete page, those screens handle back.
+          if (!didPop && _sendingTo == null && _completed == null) {
+            _setShowDevices(false);
+          }
         },
-        child: _showDevices
+        child: _completed != null
+            ? TransferCompleteScreen(
+          deviceName: _completed!.deviceName,
+          fileCount: _completed!.fileCount,
+          totalMb: _completed!.totalMb,
+          seconds: _completed!.seconds,
+          onDone: _resetAfterTransfer,
+          onSendMore: _resetAfterTransfer,
+        )
+            : _sendingTo != null
+            ? SendingScreen(
+          device: _sendingTo!,
+          items: List.of(_items),
+          onCancel: _cancelSending,
+          onComplete: _completeSending,
+        )
+            : _showDevices
             ? NearbyDevicesScreen(
           itemCount: _items.length,
           totalMb: _totalMb,
           onBack: () => _setShowDevices(false),
+          onDeviceSelected: _startSending,
         )
             : _buildBody(),
       ),

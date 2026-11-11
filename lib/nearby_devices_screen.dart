@@ -27,11 +27,15 @@ class NearbyDevicesScreen extends StatefulWidget {
   final double totalMb;
   final VoidCallback onBack;
 
+  /// Called when the user taps a device to send to.
+  final ValueChanged<NearbyDevice> onDeviceSelected;
+
   const NearbyDevicesScreen({
     super.key,
     required this.itemCount,
     required this.totalMb,
     required this.onBack,
+    required this.onDeviceSelected,
   });
 
   @override
@@ -107,23 +111,7 @@ class _NearbyDevicesScreenState extends State<NearbyDevicesScreen> {
     });
   }
 
-  void _send(NearbyDevice device) {
-    final n = widget.itemCount;
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.card,
-          content: Text(
-            'Sending $n ${n == 1 ? 'item' : 'items'} '
-                '(${widget.totalMb.toStringAsFixed(1)} MB) to ${device.name}…',
-            style: TextStyle(color: AppColors.textPrimary),
-          ),
-        ),
-      );
-    // TODO: start the real transfer to device.ip.
-  }
+  void _send(NearbyDevice device) => widget.onDeviceSelected(device);
 
   String get _subtitle {
     if (_scanning) return 'Scanning for devices…';
