@@ -1,33 +1,19 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_colors.dart';
 import 'app_state.dart';
+import 'discovery_service.dart';
 
-enum DeviceKind { phone, computer }
+// Other files import NearbyDevice / DeviceKind from here, so keep them available.
+export 'discovery_service.dart' show NearbyDevice, DeviceKind;
 
-class NearbyDevice {
-  final String name;
-  final String platform;
-  final String ip;
-  final DeviceKind kind;
-  const NearbyDevice({
-    required this.name,
-    required this.platform,
-    required this.ip,
-    required this.kind,
-  });
-}
 
-/// Shown after you pick what to send: lists devices on the network.
 class NearbyDevicesScreen extends StatefulWidget {
   final int itemCount;
   final double totalMb;
   final VoidCallback onBack;
 
-  /// Called when the user taps a device to send to.
   final ValueChanged<NearbyDevice> onDeviceSelected;
 
   const NearbyDevicesScreen({
@@ -43,54 +29,22 @@ class NearbyDevicesScreen extends StatefulWidget {
 }
 
 class _NearbyDevicesScreenState extends State<NearbyDevicesScreen> {
-  // Mock scan results. Replace with real network discovery.
-  static const _found = <NearbyDevice>[
-    NearbyDevice(
-      name: 'Calm Olive',
-      platform: 'Android',
-      ip: '192.168.1.31',
-      kind: DeviceKind.phone,
-    ),
-    NearbyDevice(
-      name: 'Brave Plum',
-      platform: 'Windows',
-      ip: '192.168.1.12',
-      kind: DeviceKind.computer,
-    ),
-    NearbyDevice(
-      name: 'Quiet Fig',
-      platform: 'iPhone',
-      ip: '192.168.1.44',
-      kind: DeviceKind.phone,
-    ),
-  ];
-
+  // Devices added by typing an IP address (not found by discovery).
   final List<NearbyDevice> _manual = [];
-  late List<NearbyDevice> _devices = [..._found];
-  bool _scanning = false;
-  Timer? _scanTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    discovery.startBrowsing();
+  }
 
   @override
   void dispose() {
-    _scanTimer?.cancel();
+    discovery.stopBrowsing();
     super.dispose();
   }
 
-  void _scan() {
-    if (_scanning) return;
-    setState(() {
-      _scanning = true;
-      _devices = [];
-    });
-    // Fake a 1.5s scan. Replace with real discovery.
-    _scanTimer = Timer(const Duration(milliseconds: 1500), () {
-      if (!mounted) return;
-      setState(() {
-        _scanning = false;
-        _devices = [..._manual, ..._found];
-      });
-    });
-  }
+  List<NearbyDevice> get _devices => [..._manual, ...discovery.devices];
 
   Future<void> _enterIp() async {
     final ip = await showDialog<String>(
@@ -100,34 +54,40 @@ class _NearbyDevicesScreenState extends State<NearbyDevicesScreen> {
     if (ip == null || !mounted) return;
 
     final device = NearbyDevice(
+      id: 'manual-$ip',
       name: 'Manual device',
       platform: 'Manual',
       ip: ip,
       kind: DeviceKind.computer,
+      lastSeen: DateTime.now(),
     );
     setState(() {
+      _manual.removeWhere((d) => d.ip == ip);
       _manual.insert(0, device);
-      _devices = [..._manual, ..._found];
     });
   }
 
   void _send(NearbyDevice device) => widget.onDeviceSelected(device);
 
   String get _subtitle {
-    if (_scanning) return 'Scanning for devices…';
+    final error = discovery.error;
+    if (error != null) return error;
     final n = _devices.length;
+    if (n == 0) {
+      return discovery.scanning ? 'Scanning for devices…' : 'No devices found';
+    }
     return '$n ${n == 1 ? 'device' : 'devices'} found · tap to send';
   }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: appState,
+      listenable: Listenable.merge([appState, discovery]),
       builder: (context, _) {
+        final devices = _devices;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Header with back arrow.
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 20, 20, 0),
               child: InkWell(
@@ -169,20 +129,18 @@ class _NearbyDevicesScreenState extends State<NearbyDevicesScreen> {
 
             // Device list.
             Expanded(
-              child: _scanning
-                  ? Center(
-                child: CircularProgressIndicator(
-                  color: AppColors.accent,
-                  strokeWidth: 3,
-                ),
+              child: devices.isEmpty
+                  ? _EmptyState(
+                scanning: discovery.scanning,
+                hasError: discovery.error != null,
               )
                   : ListView.separated(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                itemCount: _devices.length,
+                itemCount: devices.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 16),
                 itemBuilder: (context, i) => _DeviceCard(
-                  device: _devices[i],
-                  onTap: () => _send(_devices[i]),
+                  device: devices[i],
+                  onTap: () => _send(devices[i]),
                 ),
               ),
             ),
@@ -195,13 +153,13 @@ class _NearbyDevicesScreenState extends State<NearbyDevicesScreen> {
                 children: [
                   _OutlineButton(
                     label: 'Scan again',
-                    enabled: !_scanning,
-                    onTap: _scan,
+                    enabled: !discovery.scanning,
+                    onTap: discovery.rescan,
                   ),
                   const SizedBox(height: 16),
                   _OutlineButton(
                     label: 'Enter IP address',
-                    enabled: !_scanning,
+                    enabled: true,
                     onTap: _enterIp,
                   ),
                 ],
@@ -330,9 +288,6 @@ class _OutlineButton extends StatelessWidget {
   }
 }
 
-// -----------------------------------------------------------------------------
-// Enter IP dialog
-// -----------------------------------------------------------------------------
 final RegExp _ipv4 = RegExp(
   r'^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)'
   r'(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$',
@@ -433,6 +388,61 @@ class _IpDialogState extends State<_IpDialog> {
           },
         ),
       ],
+    );
+  }
+}
+
+
+class _EmptyState extends StatelessWidget {
+  final bool scanning;
+  final bool hasError;
+
+  const _EmptyState({required this.scanning, required this.hasError});
+
+  @override
+  Widget build(BuildContext context) {
+    if (scanning) {
+      return Center(
+        child: CircularProgressIndicator(
+          color: AppColors.accent,
+          strokeWidth: 3,
+        ),
+      );
+    }
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 40),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.search_rounded, size: 48, color: AppColors.border),
+            const SizedBox(height: 16),
+            Text(
+              hasError ? 'Discovery could not start' : 'No devices found',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              hasError
+                  ? 'Check that Wi-Fi is on and the app has network permission.'
+                  : 'Open the app on the other device, go to its Receive tab, '
+                  'and make sure both are on the same Wi-Fi.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 16,
+                height: 1.35,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

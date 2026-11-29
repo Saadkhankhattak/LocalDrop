@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -7,19 +6,12 @@ import 'app_colors.dart';
 import 'app_state.dart';
 import 'nearby_devices_screen.dart';
 import 'send_screen.dart';
+import 'transfer_service.dart';
 
-/// Shown after you tap a device: live progress for each file being sent.
-///
-/// The transfer is simulated for now (see [_tick]). Replace it with real
-/// progress from your networking code.
 class SendingScreen extends StatefulWidget {
   final NearbyDevice device;
   final List<SendItem> items;
-
-  /// User tapped "Cancel transfer" (or went back) before it finished.
   final VoidCallback onCancel;
-
-  /// Every file has been sent. Gets how many seconds the transfer took.
   final ValueChanged<int> onComplete;
 
   const SendingScreen({
@@ -35,86 +27,116 @@ class SendingScreen extends StatefulWidget {
 }
 
 class _SendingScreenState extends State<SendingScreen> {
-  static const _tickMs = 100;
+  final Stopwatch _stopwatch = Stopwatch();
 
-  Timer? _timer;
-  Timer? _completeTimer;
+  bool _cancelled = false;
+  bool _waitingApproval = true;
+  String? _errorMessage;
+
   double _sentMb = 0;
-  double _speedMbps = 18.4;
-  int _elapsedMs = 0;
+  double _speedMbps = 0;
+  int _activeIndex = 0;
+  double _activeFraction = 0;
 
   late final double _totalMb =
   widget.items.fold(0.0, (sum, i) => sum + i.sizeMb);
 
-  bool get _finished => _sentMb >= _totalMb;
-
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(milliseconds: _tickMs), (_) => _tick());
+    _startTransfer();
   }
 
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _completeTimer?.cancel();
-    super.dispose();
-  }
+  Future<void> _startTransfer() async {
+    _stopwatch.start();
+    try {
+      await transferService.sendItems(
+        targetIp: widget.device.ip,
+        items: widget.items,
+        isCancelled: () => _cancelled,
+        onProgress: ({
+          required double sentMb,
+          required double speedMbps,
+          required int currentFileIndex,
+          required double currentFileFraction,
+        }) {
+          if (!mounted || _cancelled) return;
+          setState(() {
+            _waitingApproval = false;
+            _sentMb = sentMb;
+            _speedMbps = speedMbps;
+            _activeIndex = currentFileIndex;
+            _activeFraction = currentFileFraction;
+          });
+        },
+      );
 
-  // Fake progress. TODO: replace with real bytes-sent from the transfer.
-  void _tick() {
-    if (!mounted) return;
-    setState(() {
-      _elapsedMs += _tickMs;
-      _speedMbps = 18.4 + math.sin(_elapsedMs / 700) * 2.5;
-      _sentMb = math.min(_totalMb, _sentMb + _speedMbps * _tickMs / 1000);
-      if (_finished) {
-        _timer?.cancel();
-        // Let the bar sit at 100% for a moment, then show the complete page.
-        _completeTimer = Timer(const Duration(milliseconds: 700), () {
-          if (mounted) widget.onComplete(math.max(1, (_elapsedMs / 1000).round()));
-        });
+      if (!mounted || _cancelled) return;
+      setState(() {
+        _waitingApproval = false;
+        _sentMb = _totalMb;
+        _activeIndex = widget.items.length;
+        _activeFraction = 1.0;
+      });
+
+      await Future.delayed(const Duration(milliseconds: 400));
+      if (mounted && !_cancelled) {
+        widget.onComplete(
+          math.max(1, (_stopwatch.elapsedMilliseconds / 1000).round()),
+        );
       }
-    });
+    } catch (e) {
+      if (!mounted || _cancelled) return;
+      setState(() {
+        _waitingApproval = false;
+        _errorMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
   }
 
-  String get _timeLeft {
-    final secs = ((_totalMb - _sentMb) / _speedMbps).ceil();
-    if (secs >= 60) return '${secs ~/ 60} min ${secs % 60} s left';
-    return '$secs s left';
+  void _handleCancel() {
+    _cancelled = true;
+    widget.onCancel();
+  }
+
+  String get _subtitle {
+    if (_errorMessage != null) return _errorMessage!;
+    if (_waitingApproval) {
+      return 'Waiting for ${widget.device.name} (${widget.device.ip}) to accept…';
+    }
+    if (_speedMbps <= 0) return 'Transferring…';
+    final secs = ((_totalMb - _sentMb) / _speedMbps).ceil().clamp(0, 99999);
+    final left =
+    secs >= 60 ? '${secs ~/ 60} min ${secs % 60} s left' : '$secs s left';
+    return '${_speedMbps.toStringAsFixed(1)} MB/s · $left';
   }
 
   @override
   Widget build(BuildContext context) {
-    final percent = _totalMb == 0 ? 100 : (_sentMb / _totalMb * 100).floor();
+    final percent = _totalMb == 0
+        ? (_activeIndex >= widget.items.length ? 100 : 0)
+        : (_sentMb / _totalMb * 100).clamp(0, 100).floor();
 
-    // Files are sent one after another, so each file's progress comes from
-    // how far the overall total has got past that file's start.
     final rows = <_FileRowData>[];
-    var start = 0.0;
-    var activeFound = false;
-    for (final item in widget.items) {
-      final fraction = ((_sentMb - start) / item.sizeMb).clamp(0.0, 1.0);
-      _FileState state;
-      if (fraction >= 1) {
-        state = _FileState.done;
-      } else if (!activeFound) {
-        state = _FileState.active;
-        activeFound = true;
+    for (var i = 0; i < widget.items.length; i++) {
+      final item = widget.items[i];
+      if (i < _activeIndex) {
+        rows.add(_FileRowData(item, _FileState.done, 1.0));
+      } else if (i == _activeIndex &&
+          !_waitingApproval &&
+          _errorMessage == null) {
+        rows.add(_FileRowData(item, _FileState.active, _activeFraction));
       } else {
-        state = _FileState.waiting;
+        rows.add(_FileRowData(item, _FileState.waiting, 0.0));
       }
-      rows.add(_FileRowData(item, state, fraction));
-      start += item.sizeMb;
     }
 
     return ListenableBuilder(
       listenable: appState,
       builder: (context, _) => PopScope(
-        // System back counts as cancelling.
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) widget.onCancel();
+          if (!didPop) _handleCancel();
         },
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -136,10 +158,15 @@ class _SendingScreenState extends State<SendingScreen> {
                 children: [
                   _SummaryCard(
                     device: widget.device,
-                    subtitle:
-                    '${_speedMbps.toStringAsFixed(1)} MB/s · $_timeLeft',
-                    progress: _totalMb == 0 ? 1 : _sentMb / _totalMb,
-                    detail: '${_sentMb.toStringAsFixed(1)} of '
+                    subtitle: _subtitle,
+                    progress: _totalMb == 0
+                        ? (_activeIndex >= widget.items.length ? 1.0 : 0.0)
+                        : (_sentMb / _totalMb).clamp(0.0, 1.0),
+                    detail: _errorMessage != null
+                        ? 'Transfer failed'
+                        : _waitingApproval
+                        ? 'Connecting to ${widget.device.ip}:45455…'
+                        : '${_sentMb.toStringAsFixed(1)} of '
                         '${_totalMb.toStringAsFixed(1)} MB · $percent%',
                   ),
                   for (final row in rows)
@@ -155,7 +182,7 @@ class _SendingScreenState extends State<SendingScreen> {
               child: SizedBox(
                 height: 64,
                 child: OutlinedButton(
-                  onPressed: widget.onCancel,
+                  onPressed: _handleCancel,
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppColors.textPrimary,
                     side: BorderSide(color: AppColors.border),
@@ -164,7 +191,7 @@ class _SendingScreenState extends State<SendingScreen> {
                     ),
                   ),
                   child: Text(
-                    'Cancel transfer',
+                    _errorMessage != null ? 'Close' : 'Cancel transfer',
                     style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
@@ -278,7 +305,7 @@ class _SummaryCard extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       subtitle,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 17,
@@ -311,6 +338,7 @@ class _FileCard extends StatelessWidget {
     SendItemKind.file => Icons.article_outlined,
     SendItemKind.photo => Icons.image_outlined,
     SendItemKind.video => Icons.videocam_outlined,
+    SendItemKind.text => Icons.title_rounded,
   };
 
   @override

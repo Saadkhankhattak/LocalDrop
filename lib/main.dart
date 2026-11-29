@@ -3,10 +3,13 @@ import 'package:flutter/services.dart';
 
 import 'app_colors.dart';
 import 'app_state.dart';
+import 'discovery_service.dart';
 import 'history_screen.dart';
+import 'incoming_transfer_sheet.dart';
 import 'receive_screen.dart';
 import 'send_screen.dart';
 import 'settings_screen.dart';
+import 'transfer_service.dart';
 
 void main() => runApp(const NearbyShareApp());
 
@@ -31,7 +34,6 @@ class _NearbyShareAppState extends State<NearbyShareApp>
     super.dispose();
   }
 
-  // Lets the "System" theme follow the device's light/dark setting live.
   @override
   void didChangePlatformBrightness() {
     appState.updateSystemBrightness(
@@ -45,7 +47,8 @@ class _NearbyShareAppState extends State<NearbyShareApp>
       listenable: appState,
       builder: (context, _) {
         final p = appState.palette;
-        final base = p.isDark ? const ColorScheme.dark() : const ColorScheme.light();
+        final base =
+        p.isDark ? const ColorScheme.dark() : const ColorScheme.light();
 
         return MaterialApp(
           debugShowCheckedModeBanner: false,
@@ -68,8 +71,77 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _index = 0;
+  bool _sheetOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    appState.addListener(_handleIncomingApproval);
+    _updateReceiveVisibility(true);
+  }
+
+  @override
+  void dispose() {
+    appState.removeListener(_handleIncomingApproval);
+    WidgetsBinding.instance.removeObserver(this);
+    _updateReceiveVisibility(false);
+    super.dispose();
+  }
+
+  Future<void> _handleIncomingApproval() async {
+    final transfer = appState.pendingTransfer;
+    if (transfer == null || _sheetOpen || !mounted) return;
+    _sheetOpen = true;
+
+    // Ensure Receive tab is visible so progress displays cleanly after Accept
+    if (_index != 0) {
+      setState(() => _index = 0);
+    }
+
+    final accepted = await showIncomingTransferSheet(context, transfer);
+    _sheetOpen = false;
+    appState.resolvePendingTransfer(accepted);
+
+    if (!mounted || accepted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.card,
+          content: Text(
+            'Declined files from ${transfer.senderName}',
+            style: TextStyle(color: AppColors.textPrimary),
+          ),
+        ),
+      );
+  }
+
+  void _updateReceiveVisibility(bool visible) {
+    discovery.setAdvertising(visible);
+    if (visible) {
+      transferService.startServer();
+    } else {
+      transferService.stopServer();
+    }
+  }
+
+  void _selectTab(int i) {
+    setState(() => _index = i);
+    _updateReceiveVisibility(i == 0);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _updateReceiveVisibility(_index == 0);
+    } else if (state == AppLifecycleState.paused) {
+      _updateReceiveVisibility(false);
+    }
+  }
 
   static const _items = <_NavItem>[
     _NavItem('Receive', Icons.arrow_downward_rounded),
@@ -78,7 +150,6 @@ class _HomeShellState extends State<HomeShell> {
     _NavItem('Settings', Icons.settings_outlined),
   ];
 
-  // Same order as _items above.
   static const _screens = <Widget>[
     ReceiveScreen(),
     SendScreen(),
@@ -114,7 +185,7 @@ class _HomeShellState extends State<HomeShell> {
                       for (var i = 0; i < _items.length; i++)
                         Expanded(
                           child: InkWell(
-                            onTap: () => setState(() => _index = i),
+                            onTap: () => _selectTab(i),
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [

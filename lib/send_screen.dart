@@ -1,26 +1,49 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
 import 'app_state.dart';
+import 'history_screen.dart';
 import 'nearby_devices_screen.dart';
 import 'sending_screen.dart';
 import 'transfer_complete_screen.dart';
 
-enum SendItemKind { file, photo, video }
+enum SendItemKind { file, photo, video, text }
 
 class SendItem {
   final String name;
   final double sizeMb;
   final SendItemKind kind;
-  const SendItem(this.name, this.sizeMb, this.kind);
+  final String? path;
+  final String? textContent;
+
+  const SendItem({
+    required this.name,
+    required this.sizeMb,
+    required this.kind,
+    this.path,
+    this.textContent,
+  });
+
+  static SendItemKind kindFromExtension(String? ext) {
+    final lower = (ext ?? '').toLowerCase();
+    const imageExts = {'jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'bmp'};
+    const videoExts = {'mp4', 'mov', 'avi', 'mkv', 'webm', 'm4v'};
+    if (imageExts.contains(lower)) return SendItemKind.photo;
+    if (videoExts.contains(lower)) return SendItemKind.video;
+    return SendItemKind.file;
+  }
 }
 
-/// Summary kept for the Transfer complete page after the items are cleared.
 class _CompletedTransfer {
   final String deviceName;
   final int fileCount;
   final double totalMb;
   final int seconds;
+
   const _CompletedTransfer({
     required this.deviceName,
     required this.fileCount,
@@ -37,61 +60,215 @@ class SendScreen extends StatefulWidget {
 }
 
 class _SendScreenState extends State<SendScreen> {
-  // Mock data. Replace with real picker results.
-  final List<SendItem> _items = [
-    const SendItem('report.pdf', 2.1, SendItemKind.file),
-    const SendItem('IMG_2041.jpg', 4.6, SendItemKind.photo),
-    const SendItem('IMG_2042.jpg', 7.5, SendItemKind.photo),
-    const SendItem('VID_0128.mp4', 48.3, SendItemKind.video),
-    const SendItem('IMG_2043.jpg', 3.9, SendItemKind.photo),
-    const SendItem('notes.docx', 0.4, SendItemKind.file),
-    const SendItem('VID_0131.mp4', 112.6, SendItemKind.video),
-    const SendItem('IMG_2050.png', 5.2, SendItemKind.photo),
-    const SendItem('budget.xlsx', 1.3, SendItemKind.file),
-    const SendItem('IMG_2055.jpg', 6.8, SendItemKind.photo),
-    const SendItem('VID_0140.mp4', 76.4, SendItemKind.video),
-    const SendItem('IMG_2061.jpg', 4.1, SendItemKind.photo),
-  ];
+  final List<SendItem> _items = [];
 
-  // When true, the Nearby devices page replaces the item picker. It lives in
-  // this tab, so the bottom bar stays visible.
   bool _showDevices = false;
-
-  // When set, the Sending page replaces everything else.
   NearbyDevice? _sendingTo;
-
-  // When set, the Transfer complete page replaces everything else.
   _CompletedTransfer? _completed;
 
   double get _totalMb => _items.fold(0.0, (sum, i) => sum + i.sizeMb);
 
+  void _addItems(List<SendItem> newItems) {
+    if (newItems.isEmpty) return;
+    setState(() {
+      for (final item in newItems) {
+        final alreadyAdded = item.path != null &&
+            _items.any((existing) => existing.path == item.path);
+        if (!alreadyAdded) {
+          _items.add(item);
+        }
+      }
+    });
+  }
+
+  Future<SendItem> _sendItemFromPlatformFile(PlatformFile file) async {
+    final bytes = file.lengthSync() ?? (await file.length()) ?? 0;
+
+    return SendItem(
+      name: file.name,
+      sizeMb: bytes / (1024 * 1024),
+      kind: SendItem.kindFromExtension(file.extension),
+      path: file.path,
+    );
+  }
+
+  Future<void> _pickFiles() async {
+    final files = await FilePicker.pickFiles(type: FileType.any);
+    if (files.isEmpty) return;
+
+    final picked = <SendItem>[];
+    for (final file in files) {
+      picked.add(await _sendItemFromPlatformFile(file));
+    }
+
+    _addItems(picked);
+  }
+
+  Future<void> _pickMedia() async {
+    final files = await FilePicker.pickFiles(type: FileType.media);
+    if (files.isEmpty) return;
+
+    final picked = <SendItem>[];
+    for (final file in files) {
+      picked.add(await _sendItemFromPlatformFile(file));
+    }
+
+    _addItems(picked);
+  }
+
+  Future<void> _pickFolder() async {
+    final dirPath = await FilePicker.getDirectoryPath();
+    if (dirPath == null) return;
+
+    final dir = Directory(dirPath);
+    if (!await dir.exists()) return;
+
+    final picked = <SendItem>[];
+    await for (final entity in dir.list(recursive: true, followLinks: false)) {
+      if (entity is File) {
+        final stat = await entity.stat();
+        final fileName = entity.uri.pathSegments.isNotEmpty
+            ? entity.uri.pathSegments.last
+            : entity.path.split(Platform.pathSeparator).last;
+
+        if (fileName.startsWith('.')) continue;
+
+        final ext = fileName.contains('.') ? fileName.split('.').last : '';
+        picked.add(
+          SendItem(
+            name: fileName,
+            sizeMb: stat.size / (1024 * 1024),
+            kind: SendItem.kindFromExtension(ext),
+            path: entity.path,
+          ),
+        );
+      }
+    }
+
+    if (picked.isEmpty && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Selected folder contains no files.')),
+      );
+      return;
+    }
+
+    _addItems(picked);
+  }
+
+  Future<void> _pickText() async {
+    final controller = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          backgroundColor: AppColors.card,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: BorderSide(color: AppColors.border),
+          ),
+          title: Text(
+            'Send Text',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          content: TextField(
+            controller: controller,
+            maxLines: 5,
+            autofocus: true,
+            style: TextStyle(color: AppColors.textPrimary),
+            decoration: InputDecoration(
+              hintText: 'Paste or type text / links to send...',
+              hintStyle: TextStyle(color: AppColors.textSecondary),
+              filled: true,
+              fillColor: AppColors.bg,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: BorderSide(color: AppColors.border),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(
+                'Cancel',
+                style: TextStyle(color: AppColors.textSecondary),
+              ),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.accent,
+                foregroundColor:
+                appState.palette.isDark ? AppColors.bg : Colors.white,
+              ),
+              onPressed: () => Navigator.pop(context, controller.text.trim()),
+              child: const Text('Add'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (text == null || text.isEmpty) return;
+
+    final bytes = utf8.encode(text).length;
+    final preview = text.replaceAll('\n', ' ');
+    final label =
+    preview.length > 28 ? '${preview.substring(0, 28)}...' : preview;
+
+    _addItems([
+      SendItem(
+        name: label,
+        sizeMb: bytes / (1024 * 1024),
+        kind: SendItemKind.text,
+        textContent: text,
+      ),
+    ]);
+  }
+
   void _remove(SendItem item) => setState(() => _items.remove(item));
+
+  void _clearAll() => setState(() => _items.clear());
 
   void _setShowDevices(bool value) => setState(() => _showDevices = value);
 
   void _startSending(NearbyDevice device) {
-    // TODO: start the real transfer to device.ip.
     setState(() => _sendingTo = device);
   }
 
-  // Cancelled: go back to the item list, keeping the selection.
   void _cancelSending() => setState(() {
     _sendingTo = null;
     _showDevices = false;
   });
 
-  // All files sent: show the Transfer complete page.
-  void _completeSending(int seconds) => setState(() {
-    _completed = _CompletedTransfer(
-      deviceName: _sendingTo!.name,
-      fileCount: _items.length,
-      totalMb: _totalMb,
-      seconds: seconds,
-    );
-    _sendingTo = null;
-  });
+  void _completeSending(int seconds) {
+    final targetName = _sendingTo!.name;
+    final count = _items.length;
+    final subject = count == 1 ? _items.first.name : '$count items';
 
-  // Leave the Transfer complete page: clear what was sent and start fresh.
+    appState.addHistoryEntry(
+      HistoryEntry(
+        title: '$subject to $targetName',
+        totalMb: _totalMb,
+        timestamp: DateTime.now(),
+        direction: TransferDirection.sent,
+        status: TransferStatus.sent,
+      ),
+    );
+
+    setState(() {
+      _completed = _CompletedTransfer(
+        deviceName: targetName,
+        fileCount: count,
+        totalMb: _totalMb,
+        seconds: seconds,
+      );
+      _sendingTo = null;
+    });
+  }
+
   void _resetAfterTransfer() => setState(() {
     _completed = null;
     _sendingTo = null;
@@ -99,15 +276,21 @@ class _SendScreenState extends State<SendScreen> {
     _items.clear();
   });
 
+  String _formatSize(double sizeMb) {
+    if (sizeMb < 0.01) {
+      final kb = sizeMb * 1024;
+      return '${kb < 0.1 ? '< 0.1' : kb.toStringAsFixed(1)} KB';
+    }
+    return '${sizeMb.toStringAsFixed(1)} MB';
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: appState,
       builder: (context, _) => PopScope(
-        // System back goes from Nearby devices back to the item list.
         canPop: !_showDevices,
         onPopInvokedWithResult: (didPop, _) {
-          // While sending / on the complete page, those screens handle back.
           if (!didPop && _sendingTo == null && _completed == null) {
             _setShowDevices(false);
           }
@@ -146,7 +329,6 @@ class _SendScreenState extends State<SendScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Fixed header: stays in place while the list below scrolls.
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
           child: Column(
@@ -174,10 +356,8 @@ class _SendScreenState extends State<SendScreen> {
                   Expanded(
                     child: _SourceTile(
                       label: 'Files',
-                      icon: Icons.table_rows_outlined,
-                      onTap: () {
-                        // TODO: open file picker.
-                      },
+                      icon: Icons.insert_drive_file_outlined,
+                      onTap: _pickFiles,
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -185,9 +365,7 @@ class _SendScreenState extends State<SendScreen> {
                     child: _SourceTile(
                       label: 'Photos',
                       icon: Icons.photo_size_select_actual_outlined,
-                      onTap: () {
-                        // TODO: open photo picker.
-                      },
+                      onTap: _pickMedia,
                     ),
                   ),
                 ],
@@ -198,10 +376,8 @@ class _SendScreenState extends State<SendScreen> {
                   Expanded(
                     child: _SourceTile(
                       label: 'Folder',
-                      icon: Icons.crop_16_9_outlined,
-                      onTap: () {
-                        // TODO: open folder picker.
-                      },
+                      icon: Icons.folder_outlined,
+                      onTap: _pickFolder,
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -209,28 +385,41 @@ class _SendScreenState extends State<SendScreen> {
                     child: _SourceTile(
                       label: 'Text',
                       icon: Icons.title_rounded,
-                      onTap: () {
-                        // TODO: open text input.
-                      },
+                      onTap: _pickText,
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 28),
-              Text(
-                'Selected · $count ${count == 1 ? 'item' : 'items'} · '
-                    '${_totalMb.toStringAsFixed(1)} MB',
-                style: TextStyle(
-                  fontSize: 18,
-                  color: AppColors.textSecondary,
-                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Selected · $count ${count == 1 ? 'item' : 'items'} · '
+                        '${_formatSize(_totalMb)}',
+                    style: TextStyle(
+                      fontSize: 18,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  if (_items.isNotEmpty)
+                    GestureDetector(
+                      onTap: _clearAll,
+                      child: Text(
+                        'Clear all',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.accent,
+                        ),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 16),
             ],
           ),
         ),
-
-        // Scrollable list of selected items.
         Expanded(
           child: _items.isEmpty
               ? Center(
@@ -251,13 +440,12 @@ class _SendScreenState extends State<SendScreen> {
               return _SelectedItemCard(
                 key: ObjectKey(item),
                 item: item,
+                formattedSize: _formatSize(item.sizeMb),
                 onRemove: () => _remove(item),
               );
             },
           ),
         ),
-
-        // Continue to the device list once something is selected.
         if (_items.isNotEmpty)
           _ChooseDeviceBar(
             count: count,
@@ -276,7 +464,6 @@ class _ChooseDeviceBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Dark text on the light accents, white on Daylight's deeper green.
     final textColor = appState.palette.isDark ? AppColors.bg : Colors.white;
 
     return Padding(
@@ -353,11 +540,13 @@ class _SourceTile extends StatelessWidget {
 
 class _SelectedItemCard extends StatelessWidget {
   final SendItem item;
+  final String formattedSize;
   final VoidCallback onRemove;
 
   const _SelectedItemCard({
     super.key,
     required this.item,
+    required this.formattedSize,
     required this.onRemove,
   });
 
@@ -367,8 +556,10 @@ class _SelectedItemCard extends StatelessWidget {
         return Icons.photo_size_select_actual_outlined;
       case SendItemKind.video:
         return Icons.videocam_outlined;
+      case SendItemKind.text:
+        return Icons.title_rounded;
       case SendItemKind.file:
-        return Icons.table_rows_outlined;
+        return Icons.insert_drive_file_outlined;
     }
   }
 
@@ -409,7 +600,7 @@ class _SelectedItemCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${item.sizeMb.toStringAsFixed(1)} MB',
+                  formattedSize,
                   style: TextStyle(
                     fontSize: 17,
                     color: AppColors.textSecondary,

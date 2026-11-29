@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
@@ -22,20 +25,49 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  void _saveLocationTapped(BuildContext context) {
-    // Hard-coded for now. Hook a folder picker in here later.
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.card,
-          content: Text(
-            'Save location is fixed for now',
-            style: TextStyle(color: AppColors.textPrimary),
+  Future<void> _pickSaveLocation(BuildContext context) async {
+    final selectedDir = await FilePicker.getDirectoryPath();
+    if (selectedDir == null || !context.mounted) return;
+
+    // Verify the chosen directory is writable on Android
+    try {
+      final dir = Directory(selectedDir);
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      final probe = File('${dir.path}/.localdrop_probe');
+      await probe.writeAsString('ok');
+      await probe.delete();
+
+      appState.setSaveLocation(selectedDir);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.card,
+            content: Text(
+              'Save location updated to ${appState.saveLocation}',
+              style: TextStyle(color: AppColors.textPrimary),
+            ),
           ),
-        ),
-      );
+        );
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.card,
+            content: Text(
+              'Android restricted write access to that folder. Choose a folder inside Download, Pictures, or Movies.',
+              style: TextStyle(color: AppColors.textPrimary),
+            ),
+          ),
+        );
+    }
   }
 
   @override
@@ -43,6 +75,8 @@ class SettingsScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: appState,
       builder: (context, _) {
+        final isCustomPath = appState.saveDirectoryPath != kDefaultSaveDir;
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -85,9 +119,23 @@ class SettingsScreen extends StatelessWidget {
                   _SettingCard(
                     title: 'Save location',
                     subtitle: appState.saveLocation,
-                    trailing: Icon(Icons.chevron_right_rounded,
-                        color: AppColors.textSecondary),
-                    onTap: () => _saveLocationTapped(context),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isCustomPath)
+                          IconButton(
+                            tooltip: 'Reset to default',
+                            onPressed: appState.resetSaveLocation,
+                            icon: Icon(
+                              Icons.restart_alt_rounded,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        Icon(Icons.chevron_right_rounded,
+                            color: AppColors.textSecondary),
+                      ],
+                    ),
+                    onTap: () => _pickSaveLocation(context),
                   ),
                   const SizedBox(height: 16),
                   _SettingCard(
@@ -124,9 +172,6 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
-// -----------------------------------------------------------------------------
-// Settings card
-// -----------------------------------------------------------------------------
 class _SettingCard extends StatelessWidget {
   final String title;
   final String subtitle;
@@ -191,9 +236,6 @@ class _SettingCard extends StatelessWidget {
   }
 }
 
-// -----------------------------------------------------------------------------
-// Device name dialog
-// -----------------------------------------------------------------------------
 class _DeviceNameDialog extends StatefulWidget {
   const _DeviceNameDialog();
 
@@ -268,8 +310,8 @@ class _DeviceNameDialogState extends State<_DeviceNameDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: Text('Cancel',
-              style: TextStyle(color: AppColors.textSecondary)),
+          child:
+          Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
         ),
         ValueListenableBuilder<TextEditingValue>(
           valueListenable: _controller,
@@ -292,15 +334,11 @@ class _DeviceNameDialogState extends State<_DeviceNameDialog> {
   }
 }
 
-// -----------------------------------------------------------------------------
-// Theme picker
-// -----------------------------------------------------------------------------
 class _ThemeSheet extends StatelessWidget {
   const _ThemeSheet();
 
   @override
   Widget build(BuildContext context) {
-    // Listens to appState so the sheet itself re-colors as you pick a theme.
     return ListenableBuilder(
       listenable: appState,
       builder: (context, _) {
@@ -437,8 +475,6 @@ class _ThemeOption extends StatelessWidget {
   }
 }
 
-/// Small preview of a palette: its background with a card-colored circle
-/// ringed in its accent color.
 class _PaletteSwatch extends StatelessWidget {
   final AppPalette palette;
   const _PaletteSwatch({required this.palette});

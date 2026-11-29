@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-/// One complete color scheme for the app.
 class AppPalette {
   final String id;
   final String name;
@@ -14,8 +13,8 @@ class AppPalette {
   final Color ringInner;
   final Color textPrimary;
   final Color textSecondary;
-  final Color pill; // accent-tinted pill background (Sent / Saved)
-  final Color pillMuted; // neutral pill background (Open / Cancelled)
+  final Color pill;
+  final Color pillMuted;
 
   const AppPalette({
     required this.id,
@@ -151,8 +150,6 @@ class AppPalettes {
       all.firstWhere((p) => p.id == id, orElse: () => mint);
 }
 
-/// The colors the screens use. They always read from the active palette,
-/// which AppState swaps when the theme changes.
 class AppColors {
   static AppPalette current = AppPalettes.mint;
 

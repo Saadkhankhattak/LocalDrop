@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
 import 'app_state.dart';
-import 'incoming_transfer_sheet.dart';
+import 'discovery_service.dart';
+import 'incoming_transfer.dart';
 
 class ReceiveScreen extends StatefulWidget {
   const ReceiveScreen({super.key});
@@ -18,59 +19,29 @@ class _ReceiveScreenState extends State<ReceiveScreen>
     duration: const Duration(seconds: 3),
   )..repeat(reverse: true);
 
-  final String _ip = '192.168.1.24';
-  bool _sheetOpen = false;
-
-  @override
-  void initState() {
-    super.initState();
-    appState.addListener(_showPendingTransfer);
+  String get _statusLine {
+    final error = discovery.error;
+    if (error != null) return error;
+    final ip = discovery.localIp;
+    return ip == null ? 'Not connected to Wi-Fi' : 'Visible on $ip';
   }
 
   @override
   void dispose() {
-    appState.removeListener(_showPendingTransfer);
     _pulse.dispose();
     super.dispose();
   }
 
-  /// Opens the accept/decline sheet when a transfer request arrives.
-  Future<void> _showPendingTransfer() async {
-    final transfer = appState.pendingTransfer;
-    if (transfer == null || _sheetOpen || !mounted) return;
-    _sheetOpen = true;
-
-    final accepted = await showIncomingTransferSheet(context, transfer);
-    _sheetOpen = false;
-    appState.clearPendingTransfer();
-    if (!mounted) return;
-
-    final n = transfer.files.length;
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.card,
-          content: Text(
-            accepted
-                ? 'Receiving $n ${n == 1 ? 'file' : 'files'} '
-                '(${transfer.totalMb.toStringAsFixed(1)} MB) '
-                'from ${transfer.senderName}…'
-                : 'Declined files from ${transfer.senderName}',
-            style: TextStyle(color: AppColors.textPrimary),
-          ),
-        ),
-      );
-    // TODO: tell the sender we accepted/declined and start the real download.
-  }
-
   @override
   Widget build(BuildContext context) {
-    // Rebuilds when the device name or theme changes in Settings.
     return ListenableBuilder(
-      listenable: appState,
+      listenable: Listenable.merge([appState, discovery]),
       builder: (context, _) {
+        final receiving = appState.receivingProgress;
+        if (receiving != null) {
+          return _ReceivingProgressView(progress: receiving);
+        }
+
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: Column(
@@ -89,13 +60,8 @@ class _ReceiveScreenState extends State<ReceiveScreen>
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    // Tap the radar to preview an incoming request (no backend yet).
                     Flexible(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: appState.simulateIncomingTransfer,
-                        child: _RadarCircle(animation: _pulse),
-                      ),
+                      child: _RadarCircle(animation: _pulse),
                     ),
                     const SizedBox(height: 16),
                     Text(
@@ -111,7 +77,8 @@ class _ReceiveScreenState extends State<ReceiveScreen>
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Visible on $_ip',
+                      _statusLine,
+                      textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 17,
                         color: AppColors.textSecondary,
@@ -125,6 +92,308 @@ class _ReceiveScreenState extends State<ReceiveScreen>
           ),
         );
       },
+    );
+  }
+}
+
+class _ReceivingProgressView extends StatelessWidget {
+  final ReceivingProgress progress;
+  const _ReceivingProgressView({required this.progress});
+
+  String get _subtitle {
+    if (progress.error != null) return progress.error!;
+    if (progress.completed) {
+      return 'Saved to ${appState.saveLocation}';
+    }
+    if (progress.speedMbps <= 0) return 'Receiving…';
+    final secs = ((progress.totalMb - progress.receivedMb) / progress.speedMbps)
+        .ceil()
+        .clamp(0, 99999);
+    final left =
+    secs >= 60 ? '${secs ~/ 60} min ${secs % 60} s left' : '$secs s left';
+    return '${progress.speedMbps.toStringAsFixed(1)} MB/s · $left';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = progress.totalMb;
+    final percent = progress.completed
+        ? 100
+        : (total == 0
+        ? 0
+        : (progress.receivedMb / total * 100).clamp(0, 100).floor());
+
+    final barProgress = progress.completed
+        ? 1.0
+        : (total == 0 ? 0.0 : (progress.receivedMb / total).clamp(0.0, 1.0));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+          child: Text(
+            progress.completed ? 'Transfer complete' : 'Receiving',
+            style: TextStyle(
+              fontSize: 32,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+            ),
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            children: [
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 68,
+                          height: 68,
+                          decoration: BoxDecoration(
+                            color: AppColors.pill,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Icon(
+                            progress.completed
+                                ? Icons.check_circle_outline_rounded
+                                : Icons.arrow_downward_rounded,
+                            color: AppColors.accent,
+                            size: 30,
+                          ),
+                        ),
+                        const SizedBox(width: 20),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'From ${progress.senderName}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _subtitle,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: LinearProgressIndicator(
+                        value: barProgress,
+                        minHeight: 8,
+                        color: AppColors.accent,
+                        backgroundColor: AppColors.pillMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      progress.error != null
+                          ? 'Transfer failed'
+                          : '${progress.receivedMb.toStringAsFixed(1)} of '
+                          '${total.toStringAsFixed(1)} MB · $percent%',
+                      style: TextStyle(
+                        fontSize: 17,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              for (var i = 0; i < progress.files.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: _IncomingProgressFileCard(
+                    file: progress.files[i],
+                    done: progress.completed || i < progress.activeIndex,
+                    active: !progress.completed &&
+                        progress.error == null &&
+                        i == progress.activeIndex,
+                    fraction: progress.activeFraction,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          child: SizedBox(
+            height: 64,
+            child: progress.completed || progress.error != null
+                ? FilledButton(
+              onPressed: appState.dismissReceivingProgress,
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.accent,
+                foregroundColor:
+                appState.palette.isDark ? AppColors.bg : Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(22),
+                ),
+              ),
+              child: const Text(
+                'Done',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            )
+                : OutlinedButton(
+              onPressed: appState.cancelReceiving,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.textPrimary,
+                side: BorderSide(color: AppColors.border),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(22),
+                ),
+              ),
+              child: const Text(
+                'Cancel transfer',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _IncomingProgressFileCard extends StatelessWidget {
+  final IncomingFile file;
+  final bool done;
+  final bool active;
+  final double fraction;
+
+  const _IncomingProgressFileCard({
+    required this.file,
+    required this.done,
+    required this.active,
+    required this.fraction,
+  });
+
+  IconData get _kindIcon => switch (file.kind) {
+    IncomingFileKind.document => Icons.article_outlined,
+    IncomingFileKind.image => Icons.image_outlined,
+    IncomingFileKind.other => Icons.insert_drive_file_outlined,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final String badge;
+    final Color badgeBg;
+    final Color badgeFg;
+
+    if (done) {
+      badge = 'Done';
+      badgeBg = AppColors.pill;
+      badgeFg = AppColors.accent;
+    } else if (active) {
+      badge = '${(fraction * 100).floor()}%';
+      badgeBg = AppColors.pillMuted;
+      badgeFg = AppColors.textSecondary;
+    } else {
+      badge = 'Waiting';
+      badgeBg = AppColors.pillMuted;
+      badgeFg = AppColors.textSecondary;
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: AppColors.pill,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Icon(
+                  done ? Icons.check_rounded : _kindIcon,
+                  color: AppColors.accent,
+                  size: 26,
+                ),
+              ),
+              const SizedBox(width: 18),
+              Expanded(
+                child: Text(
+                  file.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Container(
+                padding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  badge,
+                  style: TextStyle(fontSize: 16, color: badgeFg),
+                ),
+              ),
+            ],
+          ),
+          if (active) ...[
+            const SizedBox(height: 14),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: LinearProgressIndicator(
+                value: fraction.clamp(0.0, 1.0),
+                minHeight: 8,
+                color: AppColors.accent,
+                backgroundColor: AppColors.pillMuted,
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -177,7 +446,6 @@ class _RadarCircle extends StatelessWidget {
   );
 }
 
-/// Outlined block arrow pointing down.
 class _ArrowPainter extends CustomPainter {
   final Color color;
   const _ArrowPainter({required this.color});

@@ -3,17 +3,14 @@ import 'package:flutter/material.dart';
 import 'app_colors.dart';
 import 'app_state.dart';
 
-/// Shown after every file has been sent.
 class TransferCompleteScreen extends StatelessWidget {
   final String deviceName;
   final int fileCount;
   final double totalMb;
   final int seconds;
 
-  /// "Done": the user is finished.
   final VoidCallback onDone;
 
-  /// "Send more": the user wants to start another transfer.
   final VoidCallback onSendMore;
 
   const TransferCompleteScreen({
@@ -26,7 +23,6 @@ class TransferCompleteScreen extends StatelessWidget {
     required this.onSendMore,
   });
 
-  // Non-breaking spaces keep "9 s" from wrapping onto two lines.
   String get _duration => seconds >= 60
       ? '${seconds ~/ 60}\u00A0min\u00A0${seconds % 60}\u00A0s'
       : '$seconds\u00A0s';
@@ -36,7 +32,6 @@ class TransferCompleteScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: appState,
       builder: (context, _) => PopScope(
-        // System back counts as "Done".
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) onDone();
@@ -120,8 +115,6 @@ class TransferCompleteScreen extends StatelessWidget {
   }
 }
 
-/// Three rings with a check mark, same look as the Receive radar.
-/// Pops in with a short scale animation when the screen appears.
 class _CheckBadge extends StatelessWidget {
   const _CheckBadge();
 

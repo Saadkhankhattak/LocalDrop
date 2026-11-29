@@ -3,16 +3,15 @@ import 'package:flutter/material.dart';
 import 'app_colors.dart';
 import 'incoming_transfer.dart';
 
-/// Shows the "X wants to send" sheet. Resolves to true if the user taps
-/// Accept, false for Decline.
 Future<bool> showIncomingTransferSheet(
     BuildContext context,
     IncomingTransfer transfer,
     ) async {
   final accepted = await showModalBottomSheet<bool>(
     context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
-    // The user has to choose Accept or Decline.
     isDismissible: false,
     enableDrag: false,
     builder: (_) => _IncomingTransferSheet(transfer: transfer),
@@ -24,7 +23,6 @@ class _IncomingTransferSheet extends StatelessWidget {
   final IncomingTransfer transfer;
   const _IncomingTransferSheet({required this.transfer});
 
-  /// One row per kind of file: "report.pdf", "IMG_2041.jpg + 1 more".
   List<_FileRowData> get _rows {
     final byKind = <IncomingFileKind, List<IncomingFile>>{};
     for (final f in transfer.files) {
@@ -52,7 +50,7 @@ class _IncomingTransferSheet extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 28, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,

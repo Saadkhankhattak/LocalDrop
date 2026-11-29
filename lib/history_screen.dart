@@ -9,10 +9,40 @@ enum TransferStatus { sent, saved, open }
 
 class HistoryEntry {
   final String title;
-  final String details; // e.g. "14.2 MB · 9:38"
+  final double totalMb;
+  final DateTime timestamp;
   final TransferDirection direction;
   final TransferStatus status;
-  const HistoryEntry(this.title, this.details, this.direction, this.status);
+
+  const HistoryEntry({
+    required this.title,
+    required this.totalMb,
+    required this.timestamp,
+    required this.direction,
+    required this.status,
+  });
+
+  String get details {
+    final sizeText = totalMb < 0.01
+        ? '${(totalMb * 1024).toStringAsFixed(1)} KB'
+        : totalMb >= 1024
+        ? '${(totalMb / 1024).toStringAsFixed(1)} GB'
+        : '${totalMb.toStringAsFixed(1)} MB';
+
+    final hh = timestamp.hour.toString().padLeft(2, '0');
+    final mm = timestamp.minute.toString().padLeft(2, '0');
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final entryDay = DateTime(timestamp.year, timestamp.month, timestamp.day);
+    final diffDays = today.difference(entryDay).inDays;
+
+    if (diffDays <= 1) {
+      return '$sizeText · $hh:$mm';
+    }
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    final dayLabel = weekdays[timestamp.weekday - 1];
+    return '$sizeText · $dayLabel $hh:$mm';
+  }
 }
 
 class HistorySection {
@@ -24,56 +54,89 @@ class HistorySection {
 class HistoryScreen extends StatelessWidget {
   const HistoryScreen({super.key});
 
-  // Mock data. Replace with your real transfer log.
-  static const _sections = <HistorySection>[
-    HistorySection('Today', [
-      HistoryEntry('3 files to Calm Olive', '14.2 MB · 9:38',
-          TransferDirection.sent, TransferStatus.sent),
-      HistoryEntry('notes.zip from Brave Plum', '32 MB · 9:12',
-          TransferDirection.received, TransferStatus.saved),
-    ]),
-    HistorySection('Yesterday', [
-      HistoryEntry('video.mp4 from Quiet Fig', '210 MB · 18:03',
-          TransferDirection.received, TransferStatus.open),
-      HistoryEntry('2 photos to Swift Pear', '8.4 MB · 15:47',
-          TransferDirection.sent, TransferStatus.sent),
-      HistoryEntry('report.pdf from Calm Olive', '2.1 MB · 11:20',
-          TransferDirection.received, TransferStatus.saved),
-    ]),
-    HistorySection('Earlier this week', [
-      HistoryEntry('Holiday folder to Brave Plum', '1.2 GB · Mon 20:15',
-          TransferDirection.sent, TransferStatus.sent),
-      HistoryEntry('budget.xlsx from Quiet Fig', '1.3 MB · Mon 09:02',
-          TransferDirection.received, TransferStatus.open),
-      HistoryEntry('IMG_2041.jpg to Swift Pear', '4.6 MB · Sun 17:30',
-          TransferDirection.sent, TransferStatus.sent),
-    ]),
-  ];
+  List<HistorySection> _groupEntries(List<HistoryEntry> entries) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final grouped = <String, List<HistoryEntry>>{};
+
+    for (final entry in entries) {
+      final entryDay =
+      DateTime(entry.timestamp.year, entry.timestamp.month, entry.timestamp.day);
+      final diffDays = today.difference(entryDay).inDays;
+
+      final String label;
+      if (diffDays == 0) {
+        label = 'Today';
+      } else if (diffDays == 1) {
+        label = 'Yesterday';
+      } else if (diffDays < 7) {
+        label = 'Earlier this week';
+      } else {
+        label = '${entry.timestamp.day}/${entry.timestamp.month}/${entry.timestamp.year}';
+      }
+
+      grouped.putIfAbsent(label, () => []).add(entry);
+    }
+
+    return grouped.entries
+        .map((e) => HistorySection(e.key, e.value))
+        .toList();
+  }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: appState,
       builder: (context, _) {
+        final entries = appState.history;
+        final sections = _groupEntries(entries);
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
-              child: Text(
-                'History',
-                style: TextStyle(
-                  fontSize: 32,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
-                ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'History',
+                    style: TextStyle(
+                      fontSize: 32,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  if (entries.isNotEmpty)
+                    GestureDetector(
+                      onTap: appState.clearHistory,
+                      child: Text(
+                        'Clear',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.accent,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
             Expanded(
-              child: ListView(
+              child: entries.isEmpty
+                  ? Center(
+                child: Text(
+                  'No transfers yet',
+                  style: TextStyle(
+                    fontSize: 17,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              )
+                  : ListView(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
                 children: [
-                  for (final section in _sections) ...[
+                  for (final section in sections) ...[
                     Padding(
                       padding: const EdgeInsets.only(bottom: 16),
                       child: Text(

@@ -1,4 +1,3 @@
-/// What kind of file this is. Decides the icon shown in the accept sheet.
 enum IncomingFileKind { document, image, other }
 
 class IncomingFile {
@@ -8,7 +7,6 @@ class IncomingFile {
   const IncomingFile(this.name, this.sizeMb, this.kind);
 }
 
-/// A request from another device that wants to send us files.
 class IncomingTransfer {
   final String senderName;
   final List<IncomingFile> files;
